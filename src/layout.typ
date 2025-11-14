@@ -1,5 +1,6 @@
 #import "util.typ"
 #import util: default-style, cetz, test, assert-dict, assert-spec
+#import "@preview/suiji:0.5.0": *
 
 
 /// Helper function to create a layout dictionary by providing
@@ -471,4 +472,121 @@
   }
 
   return create-layout(positions: positions, anchors: anchors)
+}
+
+#let default-cooling(temp) = {
+  temp * 0.95
+}
+
+/// Arrange states in a line.
+///
+/// The direction of the line can be set via #arg[dir] either to an #typ.t.alignment
+/// or a direction vector with a x and y shift. Note that the length of the vector is set to #arg[spacing] and only the direction is used.
+///
+/// #example(breakable:true)[```
+/// #let aut = range(6).fold((:), (d, s) => {d.insert("q"+str(s), none); d})
+/// #finite.automaton(
+///   aut,
+///   initial: none, final: none,
+///   layout:finite.layout.linear.with(dir: right)
+/// )
+/// #finite.automaton(
+///   aut,
+///   initial: none, final: none,
+///   layout:finite.layout.linear.with(spacing: .5, dir:(2,-1))
+/// )
+/// ```]
+///
+/// -> array
+#let frurei(
+  /// Automaton specification.
+  /// -> spec
+  spec,
+  /// Direction of the line.
+  /// -> vector | alignment | 2d alignment
+  dir: right,
+  /// Spacing between states on the line.
+  /// -> float
+  spacing: default-style.state.radius * 2,
+  /// Position of the anchor point.
+  /// -> coordinate
+  position: (0, 0),
+  /// Styling options.
+  /// -> dictionary
+  style: (:),
+  spread: default-style.state.radius * 4,
+  seed: 1337,
+  total-iterations: 30,
+  cool: default-cooling,
+) = {
+  assert-spec(spec)
+
+  // we position using
+  // https://arxiv.org/pdf/1201.3011
+  let temperature = 1.0
+
+  // initialise positioning randomly
+  let count = spec.states.len()
+  let rng = gen-rng-f(seed)
+  let (rng, rand_x) = random-f(rng, size: count)
+  let (rng, rand_y) = random-f(rng, size: count)
+
+  let pos = (:)
+  let anch = (:)
+
+  for (i, name) in spec.states.enumerate() {
+    let x = (rand_x.at(i) - 0.5) * spread
+    let y = (rand_y.at(i) - 0.5) * spread
+
+    pos.insert(name, (x, y))
+    anch.insert(name, "center")
+  }
+
+  let ksq = spread * spread
+  let iteration = 0
+  while iteration < total-iterations {
+    iteration = iteration + 1
+
+    let displacement = (:)
+
+    for name in spec.states {
+      let disp = (0,0)
+      for other in spec.states {
+        if name != other {
+          let delta = cetz.vector.sub(pos.at(name), pos.at(other))
+          let amp = cetz.vector.len(delta)
+          disp = cetz.vector.add(disp, cetz.vector.scale(delta, ksq / amp))
+        }
+      }
+      displacement.insert(name, disp)
+    }
+
+    for (source, edges) in spec.transitions.pairs() {
+      for target in edges.keys() {
+        if source != target {
+          let delta = cetz.vector.sub(pos.at(source), pos.at(target))
+          let amp = cetz.vector.len(cetz.vector.norm(delta))
+          let fa = (amp * amp) / spread
+          let norm = delta
+          //cetz.vector.norm(delta)
+
+          let sdisp = displacement.at(source)
+          let new_sdisp = cetz.vector.sub(sdisp, cetz.vector.scale(norm, fa))
+          displacement.insert(source, new_sdisp)
+          let tdisp = displacement.at(target)
+          let new_tdisp = cetz.vector.add(tdisp, cetz.vector.scale(norm, fa))
+          displacement.insert(target, new_tdisp)
+        }
+      }
+    }
+
+    for state in spec.states {
+      let scaled_disp = cetz.vector.scale(displacement.at(state), temperature)
+      let new_pos = cetz.vector.add(pos.at(state), scaled_disp)
+      pos.insert(state, cetz.vector.scale(cetz.vector.norm(new_pos), spread))
+    }
+  }
+
+  // return coordinates
+  return create-layout(positions: pos, anchors: anch)
 }
